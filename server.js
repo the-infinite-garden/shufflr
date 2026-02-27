@@ -1,5 +1,9 @@
 const express = require('express');
 const path = require('path');
+const https = require('https');
+const http = require('http');
+const { URL } = require('url');
+const archiver = require('archiver');
 const puppeteer = require('puppeteer-extra');
 const StealthPlugin = require('puppeteer-extra-plugin-stealth');
 
@@ -80,9 +84,10 @@ app.post('/api/scrape', async (req, res) => {
               id: item.id,
               title: item.title || item.grid_title || '',
               description: item.description || '',
-              link: item.link
-                ? item.link
-                : `https://www.pinterest.com/pin/${item.id}/`,
+              // pinterestUrl always points to the pin page on Pinterest
+              pinterestUrl: `https://www.pinterest.com/pin/${item.id}/`,
+              // link is the original external destination (may be empty)
+              link: item.link || '',
               image: imgUrl,
               width: images['736x']?.width || images['600x']?.width || null,
               height: images['736x']?.height || images['600x']?.height || null,
@@ -127,6 +132,93 @@ app.post('/api/scrape', async (req, res) => {
     console.error('Scrape error:', err.message);
     return res.status(500).json({ error: `Scraping failed: ${err.message}` });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Download all board images as a ZIP
+// POST /api/download  { pins: [{id, image, title}] }
+// ---------------------------------------------------------------------------
+
+/**
+ * Fetch a remote URL and return a Buffer.
+ * Follows up to 5 redirects, handles both http and https.
+ */
+function fetchBuffer(rawUrl, redirectsLeft = 5) {
+  return new Promise((resolve, reject) => {
+    if (redirectsLeft === 0) return reject(new Error('Too many redirects'));
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      return reject(new Error(`Invalid URL: ${rawUrl}`));
+    }
+
+    const lib = parsedUrl.protocol === 'https:' ? https : http;
+    const req = lib.get(rawUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; Shufflr/2.0)',
+        'Referer': 'https://www.pinterest.com/',
+      },
+    }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        return resolve(fetchBuffer(res.headers.location, redirectsLeft - 1));
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode} for ${rawUrl}`));
+      }
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve(Buffer.concat(chunks)));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.setTimeout(15000, () => { req.destroy(new Error('Request timed out')); });
+  });
+}
+
+app.post('/api/download', async (req, res) => {
+  const { pins } = req.body;
+  if (!Array.isArray(pins) || pins.length === 0) {
+    return res.status(400).json({ error: 'No pins provided.' });
+  }
+
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', 'attachment; filename="pinterest-board.zip"');
+
+  const archive = archiver('zip', { zlib: { level: 1 } });
+  archive.on('error', (err) => {
+    console.error('Archive error:', err.message);
+    // Can't set status at this point if headers already sent
+    res.end();
+  });
+  archive.pipe(res);
+
+  // Fetch images concurrently in small batches to avoid hammering the CDN
+  const BATCH = 8;
+  for (let i = 0; i < pins.length; i += BATCH) {
+    const batch = pins.slice(i, i + BATCH);
+    await Promise.all(
+      batch.map(async (pin) => {
+        try {
+          const buf = await fetchBuffer(pin.image);
+          // Derive a safe filename
+          const ext = (pin.image.split('?')[0].split('.').pop() || 'jpg').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'jpg';
+          const safeName = (pin.title || pin.id || String(i))
+            .replace(/[^\w\s-]/g, '')
+            .trim()
+            .replace(/\s+/g, '_')
+            .slice(0, 60) || pin.id;
+          archive.append(buf, { name: `${safeName}_${pin.id}.${ext}` });
+        } catch (err) {
+          console.warn(`Skipping pin ${pin.id}: ${err.message}`);
+        }
+      })
+    );
+  }
+
+  await archive.finalize();
 });
 
 // ---------------------------------------------------------------------------

@@ -46,6 +46,42 @@
 
     <div class="header-right">
       <span id="pin-badge" class="pin-badge" style="display:none;"></span>
+
+      <!-- Scale slider — hidden until pins are loaded -->
+      <div id="scale-control" class="scale-control" style="display:none;">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+          stroke-linecap="round" stroke-linejoin="round" class="scale-icon scale-icon-sm">
+          <rect x="3" y="3" width="7" height="7" rx="1"/>
+          <rect x="14" y="3" width="7" height="7" rx="1"/>
+          <rect x="3" y="14" width="7" height="7" rx="1"/>
+          <rect x="14" y="14" width="7" height="7" rx="1"/>
+        </svg>
+        <input type="range" id="scale-slider" class="scale-slider" min="1" max="8" step="1" value="5" />
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+          stroke-linecap="round" stroke-linejoin="round" class="scale-icon scale-icon-lg">
+          <rect x="3" y="3" width="7" height="7" rx="1"/>
+          <rect x="14" y="3" width="7" height="7" rx="1"/>
+          <rect x="3" y="14" width="7" height="7" rx="1"/>
+          <rect x="14" y="14" width="7" height="7" rx="1"/>
+        </svg>
+      </div>
+
+      <button id="download-btn" class="btn btn-download" style="display:none;">
+        <!-- Download icon -->
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span id="download-btn-text">Download Board</span>
+        <svg id="download-spinner" class="btn-spinner" width="14" height="14" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+          <circle cx="12" cy="12" r="10" stroke-opacity=".3" />
+          <path d="M12 2a10 10 0 0 1 10 10" />
+        </svg>
+      </button>
+
       <button id="shuffle-btn" class="btn btn-shuffle" style="display:none;">
         <svg class="shuffle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">

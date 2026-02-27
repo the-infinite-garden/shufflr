@@ -20,11 +20,36 @@
     const masonry = $('#masonry');
     const shuffleBtn = $('#shuffle-btn');
     const pinBadge = $('#pin-badge');
+    const scaleControl = $('#scale-control');
+    const scaleSlider = $('#scale-slider');
+    const downloadBtn = $('#download-btn');
+    const downloadBtnText = $('#download-btn-text');
 
     let currentPins = [];
 
     // ── Expose resetToHero globally (used by error button's onclick) ─────────
     window.resetToHero = resetToHero;
+
+    // ── Scale slider ──────────────────────────────────────────────────────────
+    // Maps slider value (1–8) → column count. Higher value = more columns = smaller pins.
+    // Reversed so sliding right = bigger items (fewer columns).
+    const SLIDER_MAX = 8;
+    function sliderToColumns(val) {
+        // val 8 → 2 columns (big), val 1 → 9 columns (small)
+        return SLIDER_MAX - parseInt(val, 10) + 2;
+    }
+
+    function applyScale(val) {
+        const cols = sliderToColumns(val);
+        masonry.style.setProperty('--col-count', cols);
+    }
+
+    scaleSlider.addEventListener('input', () => {
+        applyScale(scaleSlider.value);
+    });
+
+    // Initialise CSS variable from default slider value
+    applyScale(scaleSlider.value);
 
     // ── Events ───────────────────────────────────────────────────────────────
     scrapeForm.addEventListener('submit', (e) => {
@@ -41,6 +66,54 @@
             shuffleBtn.querySelector('.shuffle-icon').style.transform = '';
         }, 400);
     });
+
+    // ── Download board ────────────────────────────────────────────────────────
+    downloadBtn.addEventListener('click', async () => {
+        if (currentPins.length === 0) return;
+
+        setDownloadLoading(true);
+
+        try {
+            const res = await fetch('/api/download', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    pins: currentPins.map(p => ({ id: p.id, image: p.image, title: p.title })),
+                }),
+            });
+
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                throw new Error(data.error || `Server error (${res.status})`);
+            }
+
+            // Stream the ZIP blob and trigger a download
+            const blob = await res.blob();
+            const objectUrl = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = objectUrl;
+            a.download = 'pinterest-board.zip';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(objectUrl);
+        } catch (err) {
+            alert(`Download failed: ${err.message}`);
+        } finally {
+            setDownloadLoading(false);
+        }
+    });
+
+    function setDownloadLoading(loading) {
+        downloadBtn.disabled = loading;
+        if (loading) {
+            downloadBtn.classList.add('is-loading');
+            downloadBtnText.textContent = 'Downloading…';
+        } else {
+            downloadBtn.classList.remove('is-loading');
+            downloadBtnText.textContent = 'Download Board';
+        }
+    }
 
     // ── Load a board ─────────────────────────────────────────────────────────
     async function loadBoard(url) {
@@ -75,7 +148,8 @@
         pins.forEach((pin, i) => {
             const card = document.createElement('a');
             card.className = 'pin-card';
-            card.href = pin.link;
+            // Always link to the Pinterest pin page
+            card.href = pin.pinterestUrl || `https://www.pinterest.com/pin/${pin.id}/`;
             card.target = '_blank';
             card.rel = 'noopener noreferrer';
             // Stagger up to 600ms
@@ -127,6 +201,8 @@
         liveCountEl.style.display = 'none';
         shuffleBtn.style.display = 'none';
         pinBadge.style.display = 'none';
+        scaleControl.style.display = 'none';
+        downloadBtn.style.display = 'none';
         loadBtn.classList.add('is-loading');
         loadBtn.disabled = true;
 
@@ -151,6 +227,8 @@
         loadBtn.disabled = false;
         masonry.style.display = '';
         shuffleBtn.style.display = '';
+        scaleControl.style.display = '';
+        downloadBtn.style.display = '';
         pinBadge.textContent = `${pins.length} pins`;
         pinBadge.style.display = '';
 
@@ -166,6 +244,8 @@
         masonry.style.display = 'none';
         shuffleBtn.style.display = 'none';
         pinBadge.style.display = 'none';
+        scaleControl.style.display = 'none';
+        downloadBtn.style.display = 'none';
         errorSection.style.display = '';
         errorMsg.textContent = msg;
     }

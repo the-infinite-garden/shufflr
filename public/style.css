@@ -245,6 +245,96 @@ body {
   white-space: nowrap;
 }
 
+/* ── Download button ─────────────────────────────────────────────────────── */
+.btn-download {
+  background: var(--bg-raised);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 9px 16px;
+  border-radius: var(--radius);
+  gap: 6px;
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-download:hover {
+  border-color: var(--teal);
+  color: var(--teal);
+  box-shadow: 0 4px 16px rgba(45, 212, 191, .18);
+}
+
+.btn-download:active {
+  transform: scale(.97);
+}
+
+.btn-download.is-loading #download-btn-text {
+  opacity: .6;
+}
+
+/* ── Scale slider control ─────────────────────────────────────────────────── */
+.scale-control {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 4px;
+}
+
+.scale-icon {
+  color: var(--text-dim);
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.scale-icon-lg {
+  color: var(--text-muted);
+}
+
+.scale-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 90px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  outline: none;
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.scale-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--purple);
+  border: 2px solid var(--bg);
+  box-shadow: 0 0 0 2px var(--purple-soft);
+  cursor: pointer;
+  transition: box-shadow var(--transition), transform var(--transition);
+}
+
+.scale-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--purple);
+  border: 2px solid var(--bg);
+  box-shadow: 0 0 0 2px var(--purple-soft);
+  cursor: pointer;
+}
+
+.scale-slider:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px var(--purple-glow);
+  transform: scale(1.15);
+}
+
+.scale-slider:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 3px;
+  border-radius: 999px;
+}
+
 /* ── Hero ────────────────────────────────────────────────────────────────── */
 .hero {
   display: flex;
@@ -431,7 +521,8 @@ body {
 
 /* ── Masonry Grid ────────────────────────────────────────────────────────── */
 .masonry {
-  column-count: 5;
+  --col-count: 5;
+  column-count: var(--col-count);
   column-gap: 14px;
   padding: 20px 20px 80px;
 }
@@ -492,21 +583,12 @@ body {
 }
 
 /* ── Responsive ──────────────────────────────────────────────────────────── */
-@media (max-width: 1400px) {
-  .masonry {
-    column-count: 4;
-  }
-}
-
-@media (max-width: 1100px) {
-  .masonry {
-    column-count: 3;
-  }
-}
+/* column-count is fully controlled by --col-count (set by the scale slider).
+   The JS default of 5 columns is set on the element; media queries no longer
+   override it so the slider remains the single source of truth. */
 
 @media (max-width: 750px) {
   .masonry {
-    column-count: 2;
     padding: 12px;
     column-gap: 10px;
   }
@@ -523,13 +605,14 @@ body {
   .logo span:last-child {
     display: none;
   }
+
+  /* Hide scale label text on mobile — slider still shows */
+  .scale-icon {
+    display: none;
+  }
 }
 
 @media (max-width: 480px) {
-  .masonry {
-    column-count: 2;
-  }
-
   .hero-content h2 {
     font-size: 1.5rem;
   }
