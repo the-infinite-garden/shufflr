@@ -1,187 +1,131 @@
-require('dotenv').config();
 const express = require('express');
-const session = require('express-session');
 const path = require('path');
+const puppeteer = require('puppeteer-extra');
+const StealthPlugin = require('puppeteer-extra-plugin-stealth');
+
+puppeteer.use(StealthPlugin());
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = 3000;
 
-const PINTEREST_API = 'https://api.pinterest.com/v5';
-const PINTEREST_OAUTH = 'https://www.pinterest.com/oauth';
-
-// ---------------------------------------------------------------------------
-// Session
-// ---------------------------------------------------------------------------
-app.use(session({
-  secret: process.env.SESSION_SECRET || 'shufflr-dev-secret',
-  resave: false,
-  saveUninitialized: false,
-  cookie: { maxAge: 24 * 60 * 60 * 1000 } // 24 h
-}));
-
-// ---------------------------------------------------------------------------
-// Static files
-// ---------------------------------------------------------------------------
+app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------------------------------------------------------------------------
-// Auth status
+// Scrape a Pinterest board URL → return array of pin objects
 // ---------------------------------------------------------------------------
-app.get('/api/auth/status', (req, res) => {
-  res.json({ authenticated: !!req.session.accessToken });
-});
+app.post('/api/scrape', async (req, res) => {
+  const { url } = req.body;
+  if (!url || !url.includes('pinterest.')) {
+    return res.status(400).json({ error: 'Please provide a valid Pinterest board URL.' });
+  }
 
-// ---------------------------------------------------------------------------
-// Step 1 — redirect user to Pinterest OAuth
-// ---------------------------------------------------------------------------
-app.get('/auth', (req, res) => {
-  const params = new URLSearchParams({
-    client_id: process.env.PINTEREST_APP_ID,
-    redirect_uri: process.env.REDIRECT_URI,
-    response_type: 'code',
-    scope: 'boards:read,pins:read',
-  });
-  res.redirect(`${PINTEREST_OAUTH}/?${params}`);
-});
+  // Normalise URL — strip trailing slashes, ensure it's pointing at a board
+  const boardUrl = url.trim().replace(/\/?$/, '/');
 
-// ---------------------------------------------------------------------------
-// Step 2 — OAuth callback → exchange code for token
-// ---------------------------------------------------------------------------
-app.get('/callback', async (req, res) => {
-  const { code } = req.query;
-  if (!code) return res.status(400).send('Missing authorization code');
-
+  let browser;
   try {
-    const credentials = Buffer.from(
-      `${process.env.PINTEREST_APP_ID}:${process.env.PINTEREST_APP_SECRET}`
-    ).toString('base64');
-
-    const tokenRes = await fetch(`${PINTEREST_API}/oauth/token`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Basic ${credentials}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        code,
-        redirect_uri: process.env.REDIRECT_URI,
-      }),
+    browser = await puppeteer.launch({
+      headless: 'new',
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-web-security',
+        '--lang=en-US,en',
+      ],
     });
 
-    if (!tokenRes.ok) {
-      const err = await tokenRes.text();
-      console.error('Token exchange failed:', err);
-      return res.status(500).send('OAuth token exchange failed');
+    const page = await browser.newPage();
+
+    // Set a realistic viewport + user agent
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.setExtraHTTPHeaders({ 'Accept-Language': 'en-US,en;q=0.9' });
+
+    // We'll intercept Pinterest's API responses instead of DOM-crawling images.
+    // Pinterest fires GET requests to /resource/BoardFeedResource/ for each page
+    // of pins — these return clean JSON with full image data.
+    const pins = [];
+    const seenIds = new Set();
+
+    page.on('response', async (response) => {
+      const respUrl = response.url();
+      if (
+        respUrl.includes('BoardFeedResource') ||
+        respUrl.includes('/resource/BoardResource') ||
+        respUrl.includes('search/pins')
+      ) {
+        try {
+          const json = await response.json();
+          const items =
+            json?.resource_response?.data ||
+            json?.resource_response?.data?.results ||
+            [];
+          for (const item of items) {
+            if (!item || !item.id || seenIds.has(item.id)) continue;
+            seenIds.add(item.id);
+
+            const images = item.images || {};
+            // Pick best image
+            const imgUrl =
+              images['736x']?.url ||
+              images['600x']?.url ||
+              images['474x']?.url ||
+              images['236x']?.url ||
+              null;
+
+            if (!imgUrl) continue;
+
+            pins.push({
+              id: item.id,
+              title: item.title || item.grid_title || '',
+              description: item.description || '',
+              link: item.link
+                ? item.link
+                : `https://www.pinterest.com/pin/${item.id}/`,
+              image: imgUrl,
+              width: images['736x']?.width || images['600x']?.width || null,
+              height: images['736x']?.height || images['600x']?.height || null,
+            });
+          }
+        } catch {
+          // non-JSON response — skip
+        }
+      }
+    });
+
+    // Navigate to the board
+    await page.goto(boardUrl, { waitUntil: 'networkidle2', timeout: 30000 });
+
+    // Scroll loop — keep scrolling until no new pins appear for 3 iterations
+    let lastCount = 0;
+    let staleRounds = 0;
+    const MAX_STALE = 4;
+    const SCROLL_DELAY = 1800;
+
+    while (staleRounds < MAX_STALE) {
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await new Promise(r => setTimeout(r, SCROLL_DELAY));
+
+      if (pins.length === lastCount) {
+        staleRounds++;
+      } else {
+        staleRounds = 0;
+        lastCount = pins.length;
+      }
     }
 
-    const data = await tokenRes.json();
-    req.session.accessToken = data.access_token;
-    req.session.refreshToken = data.refresh_token;
+    await browser.close();
 
-    res.redirect('/');
+    if (pins.length === 0) {
+      return res.status(404).json({ error: 'No pins found. The board may be private or the URL may be incorrect.' });
+    }
+
+    return res.json({ pins, total: pins.length });
   } catch (err) {
-    console.error('OAuth callback error:', err);
-    res.status(500).send('Something went wrong during authentication');
-  }
-});
-
-// ---------------------------------------------------------------------------
-// Logout
-// ---------------------------------------------------------------------------
-app.get('/auth/logout', (req, res) => {
-  req.session.destroy(() => res.redirect('/'));
-});
-
-// ---------------------------------------------------------------------------
-// Middleware — require auth for /api routes below
-// ---------------------------------------------------------------------------
-function requireAuth(req, res, next) {
-  if (!req.session.accessToken) {
-    return res.status(401).json({ error: 'Not authenticated' });
-  }
-  next();
-}
-
-// ---------------------------------------------------------------------------
-// List the user's boards
-// ---------------------------------------------------------------------------
-app.get('/api/boards', requireAuth, async (req, res) => {
-  try {
-    let boards = [];
-    let bookmark = null;
-
-    do {
-      const params = new URLSearchParams({ page_size: '100' });
-      if (bookmark) params.set('bookmark', bookmark);
-
-      const resp = await fetch(`${PINTEREST_API}/boards?${params}`, {
-        headers: { Authorization: `Bearer ${req.session.accessToken}` },
-      });
-
-      if (!resp.ok) {
-        const err = await resp.text();
-        console.error('Boards fetch failed:', err);
-        return res.status(resp.status).json({ error: 'Failed to fetch boards' });
-      }
-
-      const data = await resp.json();
-      boards = boards.concat(data.items || []);
-      bookmark = data.bookmark || null;
-    } while (bookmark);
-
-    res.json(boards.map(b => ({
-      id: b.id,
-      name: b.name,
-      description: b.description,
-      pinCount: b.pin_count,
-      imageUrl: b.media?.image_cover_url || null,
-    })));
-  } catch (err) {
-    console.error('Error fetching boards:', err);
-    res.status(500).json({ error: 'Internal error' });
-  }
-});
-
-// ---------------------------------------------------------------------------
-// Fetch ALL pins from a board (handles pagination)
-// ---------------------------------------------------------------------------
-app.get('/api/boards/:boardId/pins', requireAuth, async (req, res) => {
-  try {
-    const { boardId } = req.params;
-    let pins = [];
-    let bookmark = null;
-
-    do {
-      const params = new URLSearchParams({ page_size: '250' });
-      if (bookmark) params.set('bookmark', bookmark);
-
-      const resp = await fetch(
-        `${PINTEREST_API}/boards/${boardId}/pins?${params}`,
-        { headers: { Authorization: `Bearer ${req.session.accessToken}` } }
-      );
-
-      if (!resp.ok) {
-        const err = await resp.text();
-        console.error('Pins fetch failed:', err);
-        return res.status(resp.status).json({ error: 'Failed to fetch pins' });
-      }
-
-      const data = await resp.json();
-      pins = pins.concat(data.items || []);
-      bookmark = data.bookmark || null;
-    } while (bookmark);
-
-    res.json(pins.map(p => ({
-      id: p.id,
-      title: p.title || '',
-      description: p.description || '',
-      link: p.link || `https://www.pinterest.com/pin/${p.id}/`,
-      images: p.media?.images || {},
-    })));
-  } catch (err) {
-    console.error('Error fetching pins:', err);
-    res.status(500).json({ error: 'Internal error' });
+    if (browser) await browser.close().catch(() => { });
+    console.error('Scrape error:', err.message);
+    return res.status(500).json({ error: `Scraping failed: ${err.message}` });
   }
 });
 
